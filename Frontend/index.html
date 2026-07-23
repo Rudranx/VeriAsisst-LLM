@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VeriAssist | Verilog Generator</title>
+    <style>
+        :root { color-scheme: light; font-family: Inter, Arial, sans-serif; }
+        body { max-width: 880px; margin: 0 auto; padding: 2rem; color: #162033; background: #f6f8fc; }
+        main { background: #fff; border-radius: 12px; padding: 2rem; box-shadow: 0 8px 30px #16203312; }
+        h1 { margin-top: 0; } p { color: #53627a; line-height: 1.5; }
+        label { display: block; margin: 1.5rem 0 .5rem; font-weight: 600; }
+        textarea, pre { box-sizing: border-box; width: 100%; border: 1px solid #cbd4e2; border-radius: 8px; padding: .8rem; font: 14px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+        textarea { min-height: 130px; resize: vertical; } pre { min-height: 130px; white-space: pre-wrap; overflow-wrap: anywhere; background: #f8fafc; }
+        button { margin-top: 1rem; margin-right: .5rem; padding: .7rem 1.1rem; background: #2457d6; color: #fff; border: 0; border-radius: 7px; cursor: pointer; font-weight: 600; }
+        button:hover:not(:disabled) { background: #1845b5; } button:disabled { opacity: .65; cursor: wait; }
+        .hint { font-size: .9rem; } .error { color: #b42318; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>VeriAssist</h1>
+        <p>Describe the RTL you need and generate a Verilog starting point. Always review and simulate generated hardware before use.</p>
+        <label for="prompt">Design prompt</label>
+        <textarea id="prompt" maxlength="4000" placeholder="Example: Write a parameterized synchronous up-counter with reset and enable."></textarea>
+        <p class="hint" id="counter">0 / 4000 characters</p>
+        <button id="generateButton" type="button">Generate Verilog</button>
+        <label for="response">Generated output</label>
+        <pre id="response" aria-live="polite">Your generated Verilog will appear here.</pre>
+        <button id="validateButton" type="button">Validate Verilog</button>
+        <button id="copyButton" type="button">Copy output</button>
+        <p class="hint" id="validation" aria-live="polite"></p>
+    </main>
+    <script>
+        // For deployment, set this to the hosted API, e.g. https://api.example.com.
+        const API_BASE_URL = 'http://127.0.0.1:5000';
+        const promptInput = document.getElementById('prompt');
+        const responseDiv = document.getElementById('response');
+        const generateButton = document.getElementById('generateButton');
+        const validateButton = document.getElementById('validateButton');
+        const copyButton = document.getElementById('copyButton');
+        const validation = document.getElementById('validation');
+        const counter = document.getElementById('counter');
+
+        promptInput.addEventListener('input', () => {
+            counter.textContent = `${promptInput.value.length} / 4000 characters`;
+        });
+        generateButton.addEventListener('click', generate);
+        validateButton.addEventListener('click', validateVerilog);
+        copyButton.addEventListener('click', copyOutput);
+
+        async function generate() {
+            const prompt = promptInput.value.trim();
+            if (!prompt) {
+                responseDiv.textContent = 'Please enter a design prompt.';
+                responseDiv.className = 'error';
+                return;
+            }
+            generateButton.disabled = true;
+            responseDiv.className = '';
+            responseDiv.textContent = 'Generating…';
+            try {
+                const response = await fetch(`${API_BASE_URL}/generate`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ prompt })
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Request failed.');
+                responseDiv.textContent = data.response;
+                validation.textContent = '';
+            } catch (error) {
+                responseDiv.textContent = `Error: ${error.message}`;
+                responseDiv.className = 'error';
+            } finally {
+                generateButton.disabled = false;
+            }
+        }
+
+        async function validateVerilog() {
+            const code = responseDiv.textContent;
+            if (!code || code === 'Your generated Verilog will appear here.') return;
+            validateButton.disabled = true;
+            validation.className = 'hint';
+            validation.textContent = 'Validating with Icarus Verilog…';
+            try {
+                const response = await fetch(`${API_BASE_URL}/validate`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code })
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Validation failed.');
+                validation.textContent = data.valid
+                    ? '✓ Syntax validation passed.'
+                    : `Validation failed:\n${data.diagnostics || 'No diagnostics returned.'}`;
+                validation.className = data.valid ? 'hint' : 'error';
+            } catch (error) {
+                validation.textContent = `Validation unavailable: ${error.message}`;
+                validation.className = 'error';
+            } finally {
+                validateButton.disabled = false;
+            }
+        }
+
+        async function copyOutput() {
+            try {
+                await navigator.clipboard.writeText(responseDiv.textContent);
+                copyButton.textContent = 'Copied!';
+                setTimeout(() => { copyButton.textContent = 'Copy output'; }, 1500);
+            } catch {
+                validation.textContent = 'Could not access the clipboard.';
+                validation.className = 'error';
+            }
+        }
+    </script>
+</body>
+</html>

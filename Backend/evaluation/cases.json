@@ -1,0 +1,17 @@
+[
+  {
+    "name": "synchronous up counter",
+    "prompt": "Write a parameterized synchronous up-counter with clock, active-high reset, and enable.",
+    "required_terms": ["module", "always", "posedge", "reset", "enable"]
+  },
+  {
+    "name": "two-state FSM",
+    "prompt": "Create a synthesizable two-state FSM with clock, reset, input start, and output done.",
+    "required_terms": ["module", "always", "posedge", "state"]
+  },
+  {
+    "name": "4-bit ALU",
+    "prompt": "Write a combinational 4-bit ALU supporting add, subtract, AND, and OR selected by a 2-bit opcode.",
+    "required_terms": ["module", "always", "case", "add"]
+  }
+]

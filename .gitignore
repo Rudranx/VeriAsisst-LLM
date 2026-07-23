@@ -1,0 +1,9 @@
+# Secrets and local environments
+Backend/.env
+Backend/.venv/
+__pycache__/
+*.py[cod]
+
+# Test and editor artifacts
+.pytest_cache/
+.vscode/
