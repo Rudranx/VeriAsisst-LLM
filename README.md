@@ -1,73 +1,221 @@
 # VeriAssist
 
-VeriAssist is a small web application that sends natural-language hardware descriptions to a Hugging Face text-generation model and displays the generated Verilog RTL.
+VeriAssist turns natural-language hardware requirements into a Verilog RTL starting point. It provides a lightweight browser interface, a Flask API that calls a Hugging Face text-generation model, and optional syntax validation with Icarus Verilog.
 
-> Generated RTL is a starting point, not verified hardware. Review, lint, synthesize, and simulate it before using it in a design.
+> Generated RTL is not verified hardware. Review it, lint it, simulate it, and run synthesis checks before using it in an FPGA or ASIC design.
 
-## Features
+## Highlights
 
-- Input validation and clear API errors
-- Timeouts and safe handling of Hugging Face inference failures
-- Environment-based configuration—no token is stored in source code
-- Restricted, configurable CORS origins
-- Health endpoint and automated backend tests
-- Icarus Verilog syntax validation directly in the UI
-- A repeatable prompt evaluation suite for tracking model quality
+- Generate Verilog from a plain-English design prompt
+- Validate generated Verilog syntax with Icarus Verilog
+- Keep Hugging Face credentials on the server, outside the frontend
+- Enforce configurable prompt and code size limits
+- Return clear errors for invalid input, upstream failures, and timeouts
+- Restrict browser access through configurable CORS origins
+- Test API behavior and evaluate model quality with repeatable prompt cases
 
-## Run locally
+## Architecture
 
-1. Create a Hugging Face access token and configure the model you deployed or fine-tuned.
-2. In `Backend`, create a virtual environment and install dependencies:
+```mermaid
+flowchart LR
+    U[Hardware designer] -->|Describe RTL requirement| FE[Static frontend: HTML, CSS, JavaScript]
+    FE -->|POST /generate with prompt| API[Flask API]
+    API -->|Bearer token and prompt| HF[Hugging Face Inference API]
+    HF -->|Generated text| API
+    API -->|JSON: response| FE
+    FE -->|Display / copy RTL| U
 
-   ```powershell
-   py -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   pip install -r requirements.txt
-   Copy-Item .env.example .env
-   ```
+    FE -->|POST /validate with code| API
+    API -->|Temporary .v file| IV[Icarus Verilog: syntax check]
+    IV -->|Diagnostics + exit code| API
+    API -->|JSON: valid, diagnostics| FE
+```
 
-3. Edit `Backend/.env` and set `HF_TOKEN` and `MODEL_NAME`.
-4. Start the API:
+### Generate-request flow
 
-   ```powershell
-   python app.py
-   ```
+```mermaid
+sequenceDiagram
+    actor User
+    participant Browser as Frontend
+    participant API as Flask API
+    participant Model as Hugging Face model
 
-5. Serve `Frontend` using a static web server (for example, VS Code Live Server) and open `index.html`. Its default API target is `http://127.0.0.1:5000`.
+    User->>Browser: Enter hardware prompt
+    Browser->>API: POST /generate { prompt }
+    API->>API: Validate JSON, prompt, limits, and configuration
+    API->>Model: POST inference request with Bearer token
+    Model-->>API: generated_text
+    API->>API: Normalize supported response formats
+    API-->>Browser: 200 { response }
+    Browser-->>User: Show generated Verilog
+```
+
+### Backend responsibilities
+
+| Component | Responsibility |
+| --- | --- |
+| `Frontend/index.html` | Collects prompts, calls the API, renders generated RTL, copies output, and requests validation. |
+| `Backend/app.py` | Exposes HTTP endpoints, validates input, configures CORS, calls Hugging Face, and invokes Icarus Verilog. |
+| Hugging Face Inference API | Runs the configured text-generation model. |
+| Icarus Verilog | Performs a syntax compilation check only; it does not verify behavior or synthesizability. |
+| `Backend/evaluation/` | Runs a small, repeatable set of generation-and-validation quality checks. |
+| `Backend/tests/` | Covers request validation, model-response handling, timeouts, and unavailable compiler behavior. |
+
+## Repository layout
+
+```text
+VeriAssist-main/
+|-- Frontend/
+|   `-- index.html             # Single-page browser client
+|-- Backend/
+|   |-- app.py                 # Flask application and API routes
+|   |-- requirements.txt       # Python dependencies
+|   |-- Dockerfile             # Production-oriented API container
+|   |-- .env.example           # Configuration template (no real secrets)
+|   |-- tests/test_app.py      # Backend unit tests
+|   `-- evaluation/
+|       |-- evaluate.py        # Prompt-quality evaluator
+|       `-- cases.json         # Evaluation prompts and expected concepts
+`-- VeriAssist.ipynb           # Project notebook
+```
+
+## API
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/health` | Reports service availability and whether required model settings are present. |
+| `POST` | `/generate` | Sends a valid hardware prompt to the configured Hugging Face model. |
+| `POST` | `/validate` | Checks a Verilog string with Icarus Verilog. |
+
+### `POST /generate`
+
+Request:
+
+```json
+{ "prompt": "Write a parameterized synchronous up-counter with reset and enable." }
+```
+
+Success response:
+
+```json
+{ "response": "module counter; /* generated RTL */ endmodule" }
+```
+
+### `POST /validate`
+
+Request:
+
+```json
+{ "code": "module counter; endmodule" }
+```
+
+Success response:
+
+```json
+{ "valid": true, "diagnostics": "" }
+```
+
+The validation endpoint accepts optional Markdown code fences and removes them before compiling. It creates a temporary `.v` file, runs `iverilog -g2012 -t null`, returns the compiler diagnostics, then removes the temporary file.
+
+## Quick start
+
+### Prerequisites
+
+- Python 3.12 or compatible Python 3 release
+- A Hugging Face access token and a deployed/fine-tuned text-generation model
+- Icarus Verilog for syntax validation (optional for generation, required for `/validate`)
+- A static web server for the frontend, such as VS Code Live Server
+
+### 1. Configure the backend
+
+```powershell
+cd Backend
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Update `Backend/.env` with your Hugging Face token and model ID:
+
+```dotenv
+HF_TOKEN=hf_your_access_token
+MODEL_NAME=your-username/your-verilog-model
+```
+
+### 2. Start the API
+
+```powershell
+cd Backend
+python app.py
+```
+
+The development server listens on `http://127.0.0.1:5000`.
+
+### 3. Run the frontend
+
+Serve the `Frontend` directory with a static server and open `index.html`. The bundled client points to `http://127.0.0.1:5000` by default. If your API runs elsewhere, update `API_BASE_URL` near the bottom of `Frontend/index.html`.
 
 ## Configuration
 
-| Variable | Purpose |
-| --- | --- |
-| `HF_TOKEN` | Hugging Face access token (required) |
-| `MODEL_NAME` | Hugging Face model ID (required) |
-| `CORS_ORIGINS` | Comma-separated frontend origins allowed to call the API |
-| `REQUEST_TIMEOUT` | Upstream request timeout in seconds (default: 60) |
-| `MAX_PROMPT_LENGTH` | Maximum prompt size (default: 4000) |
-| `FLASK_DEBUG` | Set to `1` only while developing locally |
+Set configuration in `Backend/.env`; do not commit that file.
 
-## Test
+| Variable | Required | Purpose | Default |
+| --- | --- | --- | --- |
+| `HF_TOKEN` | Yes | Hugging Face access token used by the API. | Not set |
+| `MODEL_NAME` | Yes | Hugging Face model ID. | Not set |
+| `CORS_ORIGINS` | No | Comma-separated permitted frontend origins. | `http://localhost:5500,http://127.0.0.1:5500` |
+| `REQUEST_TIMEOUT` | No | Hugging Face request timeout in seconds. | `60` |
+| `MAX_PROMPT_LENGTH` | No | Largest accepted prompt length. | `4000` |
+| `MAX_VERILOG_LENGTH` | No | Largest accepted RTL payload for validation. | `20000` |
+| `IVERILOG_PATH` | No | Icarus Verilog command or executable path. | `iverilog` |
+| `FLASK_DEBUG` | No | Enable Flask debug mode locally by setting to `1`. | `0` |
+
+## Testing
+
+Run the backend test suite:
 
 ```powershell
 cd Backend
 python -m unittest discover -s tests -v
 ```
 
-## Validate generated RTL
-
-The **Validate Verilog** button compiles the displayed output with [Icarus Verilog](https://steveicarus.github.io/iverilog/). Install it on the API host and ensure `iverilog` is on `PATH`; otherwise set `IVERILOG_PATH` in `.env`. Validation checks syntax only—it does not prove functional correctness, timing, or synthesizability on a target FPGA/ASIC.
-
 ## Evaluate model quality
 
-With the API running and Icarus Verilog installed, run the small benchmark suite:
+With the API running and Icarus Verilog installed, execute the bundled benchmark:
 
 ```powershell
 cd Backend\evaluation
 python evaluate.py --api-url http://127.0.0.1:5000
 ```
 
-The evaluator records a pass only when a response compiles and includes the required concepts for each case. Add representative prompts to `cases.json` as the model improves, and report the score in the project README or release notes.
+Each case in `cases.json` checks that the generated response compiles and includes required hardware concepts. Add representative prompts as your model and prompt strategy evolve.
 
-## Deployment notes
+## Docker deployment
 
-Set production environment variables in your hosting provider; never upload `.env` or a Hugging Face token. The included `Backend/Dockerfile` runs the API with Gunicorn and bundles Icarus Verilog. Deploy that service, set `HF_TOKEN`, `MODEL_NAME`, and the exact `CORS_ORIGINS` value in the host dashboard, then replace `API_BASE_URL` in `Frontend/index.html` with the public API URL before deploying the static frontend. Keep `FLASK_DEBUG=0` and use HTTPS.
+`Backend/Dockerfile` builds an API container with Gunicorn and Icarus Verilog included.
+
+```powershell
+cd Backend
+docker build -t veriassist-api .
+docker run --rm -p 5000:5000 --env-file .env veriassist-api
+```
+
+For production:
+
+- Keep `HF_TOKEN` in the deployment platform's secret manager; never publish `.env`.
+- Set `CORS_ORIGINS` to the exact HTTPS origin of the deployed frontend.
+- Set `FLASK_DEBUG=0`.
+- Update `API_BASE_URL` in the frontend to the public API URL.
+- Use HTTPS and restrict access to the API as appropriate for your environment.
+
+## Safety and limitations
+
+- The model can produce incomplete, unsafe, or functionally incorrect RTL.
+- Passing syntax validation does not establish functional correctness, timing closure, reset safety, CDC correctness, or target-device synthesizability.
+- Validate against your coding standards and run simulation, linting, formal checks, and synthesis before use.
+- The frontend never receives the Hugging Face token; it is used only by the backend.
+
+## License
+
+No license file is currently included. Add one before distributing or reusing the project outside its intended scope.
